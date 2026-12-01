@@ -66,7 +66,23 @@ jobs:
             ${{ runner.os }}-go-
 
       - name: Run tests
-        run: go test -v ./...
+        run: go test -v -coverprofile=coverage.out ./...
+
+      - name: Require at least 90% statement coverage
+        run: |
+          go tool cover -func=coverage.out | awk '
+            /^total:/ {
+              print
+              found = 1
+              coverage = $3 + 0
+            }
+            END {
+              if (!found || coverage < 90) {
+                print "Total statement coverage must be at least 90%."
+                exit 1
+              }
+            }
+          '
 
   build:
     needs: [lint, test]

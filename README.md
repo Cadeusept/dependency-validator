@@ -44,9 +44,10 @@ present in the SBOM but absent from the configuration are ignored.
 
 ## Requirements
 
-- Git, used to read remote repository tags.
-- A CycloneDX JSON SBOM. [Syft](https://github.com/anchore/syft) is the
-  recommended generator.
+- Git, used to read remote repository tags when validating dependencies.
+- A CycloneDX JSON SBOM, which can be generated with `--gen-sbom` using the
+  embedded [Syft](https://github.com/anchore/syft) library. Generation requires
+  no external tools, configuration file, or network access.
 - Go 1.26.10 or newer when installing or building from source.
 
 ## Installation
@@ -76,7 +77,8 @@ go build -o dependency-validator .
 
 ## Configuration
 
-Create `.dependency-validator-config.yaml` in the project directory:
+For dependency version checks, create `.dependency-validator-config.yaml` in
+the project directory:
 
 ```yaml
 repos:
@@ -102,13 +104,17 @@ CI secret store.
 
 ## Usage
 
-Install Syft by following its
-[official installation instructions](https://github.com/anchore/syft#installation),
-then generate a CycloneDX JSON SBOM:
+Generate a CycloneDX JSON SBOM of the current directory:
 
 ```bash
-syft . --output cyclonedx-json=bom.json
+dependency-validator --gen-sbom
 ```
+
+This mode writes `bom.json` and exits without checking dependency versions.
+It replaces an existing `bom.json` after successful generation. Syft is built
+into the executable; a separate Syft installation is unnecessary. The scanner
+reads local manifests, lockfiles, and installed packages. Resolve dependencies
+before scanning when your ecosystem requires a lockfile or installed artifacts.
 
 Run the validator from the directory containing the SBOM and configuration:
 
@@ -153,11 +159,8 @@ jobs:
       - name: Install Dependency Validator
         run: go install github.com/Cadeusept/dependency-validator@latest
 
-      - name: Install Syft
-        run: curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b ./bin
-
       - name: Generate CycloneDX SBOM
-        run: ./bin/syft . --output cyclonedx-json=bom.json
+        run: '"$(go env GOPATH)/bin/dependency-validator" --gen-sbom'
 
       - name: Check dependency versions
         run: "$(go env GOPATH)/bin/dependency-validator"

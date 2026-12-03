@@ -481,3 +481,26 @@ func TestErrorPaths(t *testing.T) {
 	err = usc.ParseSBOM(tmpFile.Name())
 	assert.Error(t, err)
 }
+
+func TestBuildReport(t *testing.T) {
+	t.Parallel()
+	usc := NewUsecase(nil)
+	_, err := usc.BuildReport("bom.json")
+	require.ErrorContains(t, err, "no SBOM loaded")
+
+	repo := setupGitRepoWithTags(t, "v2.0.0")
+	usc = NewUsecase([]entities.Repo{{Name: "lib", RepoURL: repo}})
+	usc.dependencies = &entities.SBOM{Components: []entities.Component{{
+		Type: "library", Name: "lib", Version: "v1.0.0",
+		Properties: []entities.ComponentProperty{{Name: "syft:location:0:path", Value: "go.mod"}},
+	}}}
+	first, err := usc.BuildReport("bom.json")
+	require.NoError(t, err)
+	assert.Equal(t, entities.ReportSummary{Total: 1, Outdated: 1}, first.Summary)
+	assert.Equal(t, "go.mod", first.Dependencies[0].Source)
+	second, err := usc.BuildReport("bom.json")
+	require.NoError(t, err)
+	assert.Equal(t, first, second)
+	assert.Len(t, usc.CheckDependencies(), 1)
+	assert.Len(t, usc.CheckDependencies(), 1)
+}

@@ -63,36 +63,73 @@ func (usc *Usc) GetSBOMDependencies() (map[string]entities.DependencyInfo, error
 	return dependenciesMap, nil
 }
 
-func (usc *Usc) CheckDependencies() []string {
+// BuildReport checks configured dependencies without writing to stdout or stderr.
+func (usc *Usc) BuildReport(sbomPath string) (entities.ValidationReport, error) {
 	sbomDeps, err := usc.GetSBOMDependencies()
 	if err != nil {
-		fmt.Printf("Error getting dependencies from SBoM: %s", err)
+		return entities.ValidationReport{}, err
 	}
 
+	report := entities.ValidationReport{
+		SBOM:         sbomPath,
+		Summary:      entities.ReportSummary{Total: len(usc.repos)},
+		Dependencies: make([]entities.DependencyResult, 0, len(usc.repos)),
+	}
 	for _, repo := range usc.repos {
-		fmt.Printf("Checking %s...\n", repo.Name)
-
+		result := entities.DependencyResult{Name: repo.Name}
 		dependencyInfo, exists := sbomDeps[repo.Name]
 		if !exists {
-			fmt.Printf("Not found in SBOM. Skipping.\n")
-			continue
-		}
-
-		latest, err := usc.getLatestGitTag(repo.RepoURL, repo.Token)
-		if err != nil {
-			fmt.Printf("Failed to get latest version: %v\n", err)
-			continue
-		}
-
-		if normalizeVersion(dependencyInfo.Version) == normalizeVersion(latest) {
-			fmt.Printf("Up-to-date: %s\n", dependencyInfo.Version)
+			result.Status = entities.StatusSkipped
+			report.Summary.Skipped++
 		} else {
-			fmt.Printf("%sOutdated: using %s, latest is %s%s\n", internal.TextColorYellow, dependencyInfo.Version, latest, internal.TextColorReset)
+			result.CurrentVersion = dependencyInfo.Version
+			result.Type = dependencyInfo.Type
+			result.Source = dependencyInfo.Source
+			latest, err := usc.getLatestGitTag(repo.RepoURL, repo.Token)
+			if err != nil {
+				result.Status = entities.StatusError
+				result.Error = err.Error()
+				report.Summary.Errors++
+			} else {
+				result.LatestVersion = latest
+				if normalizeVersion(dependencyInfo.Version) == normalizeVersion(latest) {
+					result.Status = entities.StatusUpToDate
+					report.Summary.UpToDate++
+				} else {
+					result.Status = entities.StatusOutdated
+					report.Summary.Outdated++
+				}
+			}
+		}
+		report.Dependencies = append(report.Dependencies, result)
+	}
+	return report, nil
+}
+
+// CheckDependencies retains the original console API for callers that only need
+// the list of outdated dependencies. CLI reports use BuildReport instead.
+func (usc *Usc) CheckDependencies() []string {
+	usc.outdated = make([]string, 0)
+	report, err := usc.BuildReport("")
+	if err != nil {
+		fmt.Printf("Error getting dependencies from SBoM: %s", err)
+		return usc.outdated
+	}
+	for _, result := range report.Dependencies {
+		fmt.Printf("Checking %s...\n", result.Name)
+		switch result.Status {
+		case entities.StatusSkipped:
+			fmt.Println("Not found in SBOM. Skipping.")
+		case entities.StatusError:
+			fmt.Printf("Failed to get latest version: %s\n", result.Error)
+		case entities.StatusUpToDate:
+			fmt.Printf("Up-to-date: %s\n", result.CurrentVersion)
+		case entities.StatusOutdated:
+			fmt.Printf("%sOutdated: using %s, latest is %s%s\n", internal.TextColorYellow, result.CurrentVersion, result.LatestVersion, internal.TextColorReset)
 			usc.outdated = append(usc.outdated,
-				fmt.Sprintf("%s (current: %s → latest: %s)", repo.Name, dependencyInfo.Version, latest))
+				fmt.Sprintf("%s (current: %s → latest: %s)", result.Name, result.CurrentVersion, result.LatestVersion))
 		}
 	}
-
 	return usc.outdated
 }
 

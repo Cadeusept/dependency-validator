@@ -37,7 +37,8 @@ dependencies that must stay on the newest tagged release.
 2. It reads library names and versions from a CycloneDX JSON document.
 3. For every repository in `.dependency-validator-config.yaml`, it finds the
    highest valid semantic-version Git tag.
-4. It exits with status `1` when at least one configured dependency is outdated.
+4. It writes a text or JSON report and exits with status `1` when a configured
+   dependency is outdated or its latest version could not be checked.
 
 Only dependencies listed in the configuration are checked. Components that are
 present in the SBOM but absent from the configuration are ignored.
@@ -131,7 +132,66 @@ Outdated: using v1.8.0, latest is v1.9.1
 
 The following dependencies are outdated:
  - github.com/stretchr/testify (current: v1.8.0 → latest: v1.9.1)
+
+Summary: 1 total, 0 up to date, 1 outdated, 0 skipped, 0 errors
 ```
+
+### Validation reports
+
+Use `--format text` (the default) or `--format json` to select the report format.
+Reports go to stdout unless `-o` or `--out` supplies a file path:
+
+```bash
+# Print JSON to stdout, suitable for piping into other tools.
+dependency-validator --format json
+
+# Save JSON or plain text to a file.
+dependency-validator --format json -o report.json
+dependency-validator --format text --out report.txt
+```
+
+An existing output file is replaced after the report is fully written. The
+parent directory must already exist. When saving to a file, stdout stays empty.
+Neither format contains ANSI color codes or extra progress logs. Configuration,
+SBOM parsing, and output errors are written to stderr.
+
+JSON reports include the SBOM path, summary counts, and one result for every
+configured repository, in configuration order:
+
+```json
+{
+  "sbom": "bom.json",
+  "summary": {
+    "total": 1,
+    "up_to_date": 0,
+    "outdated": 1,
+    "skipped": 0,
+    "errors": 0
+  },
+  "dependencies": [
+    {
+      "name": "github.com/stretchr/testify",
+      "current_version": "v1.8.0",
+      "latest_version": "v1.9.1",
+      "type": "go-module",
+      "source": "/go.mod",
+      "status": "outdated"
+    }
+  ]
+}
+```
+
+Result statuses are `up_to_date`, `outdated`, `skipped` (absent from the SBOM),
+and `error` (the latest version could not be retrieved). Version, type, and
+source fields are included when available; failed lookups include an `error`
+message. Repository URLs and configured tokens are not included. Reports are
+still written when checks find outdated dependencies or lookup errors.
+
+Exit statuses are `0` for a completed check with no outdated dependencies or
+lookup errors, `1` for outdated dependencies, lookup failures, or other runtime
+errors, and `2` for invalid flags or an unsupported report format. Missing
+dependencies are skipped and do not cause failure. `--format` and `-o`/`--out`
+apply to validation reports and cannot be combined with `--gen-sbom`.
 
 ## GitHub Actions example
 

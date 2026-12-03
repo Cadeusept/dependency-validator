@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/Cadeusept/dependency-validator/internal"
+	"github.com/Cadeusept/dependency-validator/internal/report"
 	"github.com/Cadeusept/dependency-validator/internal/usecases/dependency_validator"
 	"github.com/Cadeusept/dependency-validator/internal/usecases/sbom_generator"
 )
@@ -23,6 +24,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("dependency-validator", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	genSBOM := flags.Bool("gen-sbom", false, "Generate a CycloneDX JSON SBOM of the current directory in bom.json and exit")
+	format := flags.String("format", "text", "Validation report format: text or json")
+	var outputPath string
+	flags.StringVar(&outputPath, "out", "", "Write the validation report to a file instead of stdout")
+	flags.StringVar(&outputPath, "o", "", "Alias for --out")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -32,6 +37,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if flags.NArg() != 0 {
 		_, _ = fmt.Fprintf(stderr, "Unexpected argument: %s\n", flags.Arg(0))
 		return 1
+	}
+	if *format != "text" && *format != "json" {
+		_, _ = fmt.Fprintf(stderr, "Unsupported report format %q: use text or json\n", *format)
+		return 2
+	}
+	reportFlags := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "format" || f.Name == "out" || f.Name == "o" {
+			reportFlags = true
+		}
+	})
+	if *genSBOM && reportFlags {
+		_, _ = fmt.Fprintln(stderr, "--format and --out/-o apply to validation reports and cannot be combined with --gen-sbom")
+		return 2
 	}
 	if *genSBOM {
 		if err := sbom_generator.Generate(context.Background(), ".", "bom.json"); err != nil {
@@ -56,8 +75,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	_, _ = fmt.Fprintf(stdout, "Found SBoM file: %s\n", sbomPath)
-
 	err = dependencyValidator.ParseSBOM(sbomPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Failed to parse SBoM: %v\n", err)
@@ -66,17 +83,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	_ = dependencyValidator.GetAssetVersions()
 
-	outdated := dependencyValidator.CheckDependencies()
-
-	if len(outdated) > 0 {
-		_, _ = fmt.Fprintln(stdout, "\n"+internal.TextColorRed+"The following dependencies are outdated:")
-		for _, msg := range outdated {
-			_, _ = fmt.Fprintln(stdout, " - "+msg)
-		}
-		_, _ = fmt.Fprint(stdout, internal.TextColorReset)
+	result, err := dependencyValidator.BuildReport(sbomPath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "Failed to check dependencies: %v\n", err)
 		return 1
 	}
-
-	_, _ = fmt.Fprintln(stdout, "\n"+internal.TextColorGreen+"All dependencies are up to date."+internal.TextColorReset)
+	if outputPath == "" {
+		err = report.Write(stdout, *format, result)
+	} else {
+		err = report.Save(outputPath, *format, result)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "Failed to write report: %v\n", err)
+		return 1
+	}
+	if result.HasFailures() {
+		return 1
+	}
 	return 0
 }
